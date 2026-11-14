@@ -4,7 +4,9 @@ import { useState, useRef, useEffect } from "react";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
-import { CATEGORY_DEFINITIONS } from "@/server/services/statement-categorization.service";
+// Pure category data lives in @/lib/categories (no server/Prisma); import it
+// directly so this client component doesn't pull in a server module.
+import { CATEGORY_DEFINITIONS } from "@/lib/categories";
 import { trpc } from "@/lib/trpc/client";
 
 const BUILT_IN = CATEGORY_DEFINITIONS.map((c) => c.name);

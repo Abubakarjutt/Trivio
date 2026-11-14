@@ -24,7 +24,9 @@ export const budgetsRouter = createTRPCRouter({
       return Promise.all(
         budgets.map(async (budget) => {
           const from = budget.period === "MONTHLY" ? monthStart : periodFrom(budget.period, now);
-          const spent = await getSpentForCategory(ctx.db, ctx.organisationId, budget.category, from, now);
+          // Exact category match: "in this category" (budgets/page.tsx copy),
+          // so overlapping budgets don't double-count shared spend.
+          const spent = await getSpentForCategory(ctx.db, ctx.organisationId, budget.category, from, now, "exact");
           const limit = Number(budget.limitAmount);
           return {
             ...budget,

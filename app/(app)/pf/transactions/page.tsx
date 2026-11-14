@@ -101,7 +101,9 @@ export default function PfTransactionsPage() {
   const currency = org?.currency ?? "USD";
   const fmt = (n: number) => formatCurrency(n, currency);
 
-  const { data: summary } = trpc.statementTransactions.summary.useQuery(range, {
+  // When triaging uncategorized transactions the list is all-time, so the summary
+  // strip must be too — otherwise its period totals disagree with the rows shown.
+  const { data: summary } = trpc.statementTransactions.summary.useQuery(needsCategoryOnly ? {} : range, {
     enabled: payMonths.ready,
   });
 
@@ -165,6 +167,8 @@ export default function PfTransactionsPage() {
     setSearch("");
     setCategory("__all__");
     setType("__all__");
+    // The all-time needs-category view is incompatible with a period, so drop it.
+    setNeedsCategoryOnly(false);
   }
 
   return (
@@ -457,6 +461,7 @@ export default function PfTransactionsPage() {
           if (!open) setPendingBatch(null);
         }}
         pendingBatch={pendingBatch}
+        currency={currency}
         onComplete={() => {
           setPendingBatch(null);
           payMonths.setSelection("all"); // show All time so imported transactions are visible

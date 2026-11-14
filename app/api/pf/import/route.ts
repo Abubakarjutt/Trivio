@@ -143,6 +143,10 @@ async function handleCsvImport(buffer: Buffer, filename: string, organisationId:
   });
 
   if (safe.length > 0) {
+    // Auto-save carve-out: high-confidence bank-statement rows are saved as-is
+    // (AI-categorized, editable per row, deletable via deleteByBatch). The
+    // "AI extraction needs user confirmation" invariant applies to receipt/
+    // invoice extraction, not bulk statement import — duplicates are confirmed.
     await db.statementTransaction.createMany({
       data: safe.map((txn) => ({
         organisationId,
@@ -262,6 +266,7 @@ async function runStreamingImport(
 
   if (safe.length > 0) {
     console.log("[import] inserting", safe.length, "transactions...");
+    // Same auto-save carve-out as handleCsvImport (see that comment above).
     await db.statementTransaction.createMany({
       data: safe.map((txn) => {
         const idx = rawTransactions.indexOf(txn);

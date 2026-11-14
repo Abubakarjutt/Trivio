@@ -30,6 +30,15 @@ export function calcBudgetUtilization(spent: number, limit: number): number {
 }
 
 /**
+ * How a category/account name is compared when summing spend.
+ *  - "exact":    "in this category" — budgets use this so overlapping
+ *                categories (e.g. "Food" vs "Food & Dining") don't double-count
+ *                when two budgets' spend is added together.
+ *  - "contains": substring — watchlists use this ("account names containing…").
+ */
+export type CategoryMatch = "exact" | "contains";
+
+/**
  * Spending for a category within a period window: business expense lines
  * whose account name matches, plus Personal Finance debits in that category
  * (budgets and watchlists live in the Personal Finance section, so its
@@ -41,16 +50,17 @@ export async function getSpentForCategory(
   organisationId: string,
   category: string,
   from: Date,
-  now: Date
+  now: Date,
+  match: CategoryMatch = "contains"
 ): Promise<number> {
   const [ledger, personal] = await Promise.all([
-    getLedgerSpent(db, organisationId, category, from, now),
+    getLedgerSpent(db, organisationId, category, from, now, match),
     db.statementTransaction.aggregate({
       where: {
         organisationId,
         type: "DEBIT",
         isExcluded: false,
-        category: { contains: category, mode: "insensitive" },
+        category: nameFilter(category, match),
         date: { gte: from, lte: now },
       },
       _sum: { amount: true },
@@ -59,20 +69,29 @@ export async function getSpentForCategory(
   return ledger + Number(personal._sum.amount ?? 0);
 }
 
+/** Case-insensitive category/account-name comparison. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function nameFilter(category: string, match: CategoryMatch): any {
+  return match === "exact"
+    ? { equals: category, mode: "insensitive" }
+    : { contains: category, mode: "insensitive" };
+}
+
 async function getLedgerSpent(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   db: any,
   organisationId: string,
   category: string,
   from: Date,
-  now: Date
+  now: Date,
+  match: CategoryMatch = "contains"
 ): Promise<number> {
   const result = await db.journalLine.aggregate({
     where: {
       account: {
         organisationId,
         type: "EXPENSE",
-        name: { contains: category, mode: "insensitive" },
+        name: nameFilter(category, match),
       },
       journalEntry: {
         organisationId,

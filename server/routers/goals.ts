@@ -84,16 +84,19 @@ export const goalsRouter = createTRPCRouter({
       if (!goal) throw new TRPCError({ code: "NOT_FOUND" });
       if (goal.status !== "ACTIVE") throw new TRPCError({ code: "BAD_REQUEST", message: "Goal is not active" });
 
-      const newAmount = Number(goal.currentAmount) + input.amount;
-      const isComplete = isGoalComplete(newAmount, Number(goal.targetAmount));
-
-      return ctx.db.goal.update({
+      // Atomic increment: two contributes at once must both count. A read-then-write
+      // here would lose an update and could also fail to flip the goal to COMPLETED.
+      const updated = await ctx.db.goal.update({
         where: { id: input.id },
-        data: {
-          currentAmount: new Prisma.Decimal(newAmount),
-          ...(isComplete ? { status: "COMPLETED" } : {}),
-        },
+        data: { currentAmount: { increment: input.amount } },
       });
+      if (isGoalComplete(Number(updated.currentAmount), Number(updated.targetAmount))) {
+        return ctx.db.goal.update({
+          where: { id: input.id },
+          data: { status: "COMPLETED" },
+        });
+      }
+      return updated;
     }),
 
   delete: orgProcedure

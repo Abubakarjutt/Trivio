@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { Loader2, Upload, CheckCircle2, XCircle, Image as ImageIcon, BookmarkCheck, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
+import { formatCurrency } from "@/lib/utils";
 
 type ImportState = "idle" | "uploading" | "duplicates" | "done" | "already_imported" | "error";
 type FileCategory = "csv" | "pdf" | "image";
@@ -43,9 +44,11 @@ interface ImportDialogProps {
   onOpenChange: (open: boolean) => void;
   onComplete: () => void;
   pendingBatch?: { batchId: string; items: { date: string | Date; description: string; amount: number }[] } | null;
+  /** Org currency for formatting the duplicate list (defaults to USD). */
+  currency?: string;
 }
 
-export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: ImportDialogProps) {
+export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch, currency = "USD" }: ImportDialogProps) {
   const [state, setState]               = useState<ImportState>("idle");
   const [file, setFile]                 = useState<File | null>(null);
   const [dragging, setDragging]         = useState(false);
@@ -54,7 +57,6 @@ export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: I
   const [duplicates, setDuplicates]     = useState<DuplicateItem[]>([]);
   const [batchId, setBatchId]           = useState<string | null>(null);
   const [resultCount, setResultCount]   = useState(0);
-  const [, setSkipDuplicates] = useState(false);
   const [errorMsg, setErrorMsg]         = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -74,7 +76,6 @@ export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: I
     setDuplicates([]);
     setBatchId(null);
     setResultCount(0);
-    setSkipDuplicates(false);
     setErrorMsg("");
     if (inputRef.current) inputRef.current.value = "";
   };
@@ -85,7 +86,6 @@ export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: I
     setDuplicates([]);
     setBatchId(null);
     setResultCount(0);
-    setSkipDuplicates(false);
     setErrorMsg("");
     setState("idle");
   };
@@ -204,7 +204,6 @@ export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: I
 
   const handleConfirm = async (skip: boolean) => {
     if (!batchId) return;
-    setSkipDuplicates(skip);
     setState("uploading");
     setCompletedSteps([]);
     setProgress(null);
@@ -358,7 +357,7 @@ export function ImportDialog({ open, onOpenChange, onComplete, pendingBatch }: I
                       {new Date(d.date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })}
                     </p>
                   </div>
-                  <p className="text-sm font-medium text-red-500">−${Number(d.amount).toFixed(2)}</p>
+                  <p className="text-sm font-medium text-red-500">−{formatCurrency(Number(d.amount), currency)}</p>
                 </div>
               ))}
             </div>

@@ -89,6 +89,10 @@ async function addToGoal(tx: Tx, organisationId: string, goalId: string, amount:
  * Delete personal-finance transactions, taking any goal contributions back
  * off their goals (never below zero; a completed goal that drops under its
  * target is active again).
+ *
+ * StatementTransaction rows are NOT posted journal entries, so hard-deleting
+ * them is fine. If PF transactions ever post to the ledger, this must become
+ * a reversal (void, don't delete) instead.
  */
 export async function deletePfTransactions(
   db: PrismaClient,
