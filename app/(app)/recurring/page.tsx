@@ -8,7 +8,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, RefreshCw, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu";
+import { Loader2, Plus, Trash2, RefreshCw, CheckCircle2, AlertCircle, MoreVertical } from "lucide-react";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/utils";
 
@@ -40,7 +46,18 @@ export default function RecurringPage() {
   });
 
   const markPaid = trpc.recurringItems.markPaid.useMutation({
-    onSuccess: () => { utils.recurringItems.list.invalidate(); toast.success("Marked as paid — next due date advanced"); },
+    onSuccess: (data) => {
+      utils.recurringItems.list.invalidate();
+      if (data.skippedDuplicate) {
+        toast.success("Marked as paid — already in your transactions", {
+          description: "A matching transaction was skipped to avoid double-counting.",
+        });
+      } else if (data.recorded) {
+        toast.success("Marked as paid — recorded in your transactions");
+      } else {
+        toast.success("Marked as paid — next due date advanced");
+      }
+    },
     onError: (e) => toast.error(e.message),
   });
 
@@ -103,19 +120,19 @@ export default function RecurringPage() {
               <h3 className="text-sm font-semibold text-red-600 flex items-center gap-1.5 mb-3">
                 <AlertCircle className="h-4 w-4" /> Due now ({dueItems.length})
               </h3>
-              <RecurringList items={dueItems} onPaid={(id) => markPaid.mutate({ id })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
+              <RecurringList items={dueItems} onPaid={(id, record) => markPaid.mutate({ id, recordTransaction: record })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
             </section>
           )}
           {upcomingItems.length > 0 && (
             <section>
               <h3 className="text-sm font-semibold text-muted-foreground mb-3">Upcoming ({upcomingItems.length})</h3>
-              <RecurringList items={upcomingItems} onPaid={(id) => markPaid.mutate({ id })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
+              <RecurringList items={upcomingItems} onPaid={(id, record) => markPaid.mutate({ id, recordTransaction: record })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
             </section>
           )}
           {inactiveItems.length > 0 && (
             <section>
               <h3 className="text-sm font-semibold text-muted-foreground mb-3">Inactive ({inactiveItems.length})</h3>
-              <RecurringList items={inactiveItems} onPaid={(id) => markPaid.mutate({ id })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
+              <RecurringList items={inactiveItems} onPaid={(id, record) => markPaid.mutate({ id, recordTransaction: record })} onToggle={(id, v) => toggle.mutate({ id, isActive: v })} onDelete={(id) => del.mutate({ id })} fmt={fmt} />
             </section>
           )}
         </div>
@@ -197,7 +214,7 @@ type RecurringItemData = {
 
 function RecurringList({ items, onPaid, onToggle, onDelete, fmt }: {
   items: RecurringItemData[];
-  onPaid: (id: string) => void;
+  onPaid: (id: string, record: boolean) => void;
   onToggle: (id: string, active: boolean) => void;
   onDelete: (id: string) => void;
   fmt: (n: number) => string;
@@ -225,9 +242,23 @@ function RecurringList({ items, onPaid, onToggle, onDelete, fmt }: {
           </p>
           <div className="flex gap-1 shrink-0">
             {item.isActive && (
-              <Button size="icon" variant="ghost" className="h-7 w-7 text-emerald-600" title="Mark paid" onClick={() => onPaid(item.id)}>
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="icon" variant="ghost" className="h-7 w-7 text-emerald-600" title="Mark paid">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => onPaid(item.id, false)}>
+                    <CheckCircle2 className="h-3.5 w-3.5 mr-2" />
+                    Mark as paid
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onPaid(item.id, true)}>
+                    <MoreVertical className="h-3.5 w-3.5 mr-2" />
+                    Mark paid &amp; record transaction
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             <Button size="icon" variant="ghost" className="h-7 w-7" title={item.isActive ? "Deactivate" : "Activate"} onClick={() => onToggle(item.id, !item.isActive)}>
               <RefreshCw className={`h-3.5 w-3.5 ${item.isActive ? "text-muted-foreground" : "text-primary"}`} />

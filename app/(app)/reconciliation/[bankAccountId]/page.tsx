@@ -126,7 +126,13 @@ function CSVImportDialog({
 
   const importMutation = trpc.bankAccounts.importStatementLines.useMutation({
     onSuccess: (data) => {
-      toast({ title: `Imported ${data.count} statement lines` });
+      const base = `Imported ${data.count} statement line${data.count === 1 ? "" : "s"}`;
+      toast({
+        title: base,
+        description: data.skippedDuplicates > 0
+          ? `${data.skippedDuplicates} duplicate line${data.skippedDuplicates === 1 ? "" : "s"} already on this account were skipped`
+          : undefined,
+      });
       setCsvText("");
       onImported();
     },
@@ -583,6 +589,13 @@ export default function BankAccountWorkspacePage() {
   };
 
   const bookBalance = summary?.bookBalance ?? 0;
+  const bankBalance = summary?.bankBalance ?? 0;
+  const difference = summary?.difference ?? 0;
+  const totalLines = Object.values(statusCounts).reduce((a, b) => a + b, 0);
+  // Fully reconciled: every line accounted for, book and statement agree, and a
+  // statement was actually imported (an empty account is not "reconciled").
+  const fullyReconciled =
+    statusCounts.UNMATCHED === 0 && Math.abs(difference) < 0.005 && totalLines > 0;
 
   return (
     <div className="min-h-full">
@@ -600,15 +613,24 @@ export default function BankAccountWorkspacePage() {
               <p className="text-xs text-muted-foreground">
                 {bankAccount.chartAccount.code} — {bankAccount.chartAccount.name}
                 <span className="mx-2 text-border">·</span>
-                Book balance:{" "}
-                <span className="font-mono font-medium text-foreground">
-                  {formatCurrency(bookBalance, currency)}
-                </span>
-                {statusCounts.UNMATCHED > 0 && (
-                  <>
-                    <span className="mx-2 text-border">·</span>
-                    <span className="text-amber-600 font-medium">{statusCounts.UNMATCHED} unmatched</span>
-                  </>
+                Book {formatCurrency(bookBalance, currency)}
+                <span className="mx-2 text-border">·</span>
+                Statement {formatCurrency(bankBalance, currency)}
+                <span className="mx-2 text-border">·</span>
+                {fullyReconciled ? (
+                  <span className="text-emerald-600 font-medium">Reconciled</span>
+                ) : statusCounts.UNMATCHED > 0 ? (
+                  <span className="text-amber-600 font-medium">
+                    {statusCounts.UNMATCHED} unmatched
+                    {Math.abs(difference) >= 0.005 &&
+                      ` · ${formatCurrency(Math.abs(difference), currency)} difference`}
+                  </span>
+                ) : Math.abs(difference) >= 0.005 ? (
+                  <span className="text-amber-600 font-medium">
+                    {formatCurrency(Math.abs(difference), currency)} difference
+                  </span>
+                ) : (
+                  <span className="text-zinc-400">No lines imported</span>
                 )}
               </p>
             </div>

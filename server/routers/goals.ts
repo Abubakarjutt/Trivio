@@ -2,7 +2,8 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, orgProcedure } from "@/server/trpc";
 import { Prisma } from "@prisma/client";
-import { calcGoalProgress, isGoalComplete } from "@/server/services/easyfinance.service";
+import { calcGoalProgress } from "@/server/services/easyfinance.service";
+import { createManualPfTransaction } from "@/server/services/pf-transaction.service";
 
 export const goalsRouter = createTRPCRouter({
   list: orgProcedure
@@ -76,7 +77,13 @@ export const goalsRouter = createTRPCRouter({
       });
     }),
 
-  // Add money to a goal (contribute)
+  // Add money to a goal (contribute).
+  //
+  // Recorded as a real PF transaction (category = the goal name) so the
+  // contribution shows up in Transactions / budgets / insights / dashboard —
+  // not just the goal bar. The goal's currentAmount is incremented atomically
+  // inside the same write as the transaction (createManualPfTransaction ->
+  // addToGoal) and the goal auto-completes when the target is reached.
   contribute: orgProcedure
     .input(z.object({ id: z.string(), amount: z.number().positive() }))
     .mutation(async ({ ctx, input }) => {
@@ -84,19 +91,15 @@ export const goalsRouter = createTRPCRouter({
       if (!goal) throw new TRPCError({ code: "NOT_FOUND" });
       if (goal.status !== "ACTIVE") throw new TRPCError({ code: "BAD_REQUEST", message: "Goal is not active" });
 
-      // Atomic increment: two contributes at once must both count. A read-then-write
-      // here would lose an update and could also fail to flip the goal to COMPLETED.
-      const updated = await ctx.db.goal.update({
-        where: { id: input.id },
-        data: { currentAmount: { increment: input.amount } },
+      return createManualPfTransaction(ctx.db, ctx.organisationId, {
+        date: new Date(),
+        description: `Contribution to ${goal.name}`,
+        merchantName: goal.name,
+        amount: input.amount,
+        type: "DEBIT",
+        category: goal.name,
+        goalId: goal.id,
       });
-      if (isGoalComplete(Number(updated.currentAmount), Number(updated.targetAmount))) {
-        return ctx.db.goal.update({
-          where: { id: input.id },
-          data: { status: "COMPLETED" },
-        });
-      }
-      return updated;
     }),
 
   delete: orgProcedure

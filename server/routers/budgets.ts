@@ -94,6 +94,15 @@ export const budgetsRouter = createTRPCRouter({
       return ctx.db.budget.update({ where: { id: input.id }, data: { isArchived: true } });
     }),
 
+  // Bring a budget back from the (otherwise unreachable) archived state.
+  unarchive: orgProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ ctx, input }) => {
+      const existing = await ctx.db.budget.findFirst({ where: { id: input.id, organisationId: ctx.organisationId } });
+      if (!existing) throw new TRPCError({ code: "NOT_FOUND" });
+      return ctx.db.budget.update({ where: { id: input.id }, data: { isArchived: false } });
+    }),
+
   delete: orgProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {

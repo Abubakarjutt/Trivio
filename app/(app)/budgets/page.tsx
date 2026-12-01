@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, Archive, TrendingUp } from "lucide-react";
+import { Loader2, Plus, Trash2, Archive, ArchiveRestore, TrendingUp } from "lucide-react";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/utils";
 import { usePfCategories } from "@/app/(app)/pf/transactions/_components/category-picker";
@@ -33,9 +33,13 @@ export default function BudgetsPage() {
   const fmt = (n: number) => formatCurrency(n, currency);
   const utils = trpc.useUtils();
   const [open, setOpen] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
   const [form, setForm] = useState({ name: "", category: "", limitAmount: "", period: "MONTHLY" });
 
-  const { data: budgets = [], isLoading } = trpc.budgets.list.useQuery({ includeArchived: false });
+  const { data: budgets = [], isLoading } = trpc.budgets.list.useQuery({ includeArchived: showArchived });
+  // Summary totals only count active budgets; archived ones are hidden by default
+  // and excluded from the spend totals so the strip can't be inflated by dead budgets.
+  const activeBudgets = showArchived ? budgets.filter((b) => !b.isArchived) : budgets;
   const categories = usePfCategories();
 
   const create = trpc.budgets.create.useMutation({
@@ -48,13 +52,18 @@ export default function BudgetsPage() {
     onError: (e) => toast.error(e.message),
   });
 
+  const unarchive = trpc.budgets.unarchive.useMutation({
+    onSuccess: () => { utils.budgets.list.invalidate(); utils.statementTransactions.categories.invalidate(); toast.success("Budget restored"); },
+    onError: (e) => toast.error(e.message),
+  });
+
   const del = trpc.budgets.delete.useMutation({
     onSuccess: () => { utils.budgets.list.invalidate(); utils.statementTransactions.categories.invalidate(); toast.success("Budget deleted"); },
     onError: (e) => toast.error(e.message),
   });
 
-  const totalLimit = budgets.reduce((s, b) => s + b.limitAmount, 0);
-  const totalSpent = budgets.reduce((s, b) => s + b.spent, 0);
+  const totalLimit = activeBudgets.reduce((s, b) => s + b.limitAmount, 0);
+  const totalSpent = activeBudgets.reduce((s, b) => s + b.spent, 0);
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -62,14 +71,19 @@ export default function BudgetsPage() {
         title="Budgets"
         description="Set spending limits by category and track utilization."
         action={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4 mr-1" /> New Budget
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setShowArchived((v) => !v)}>
+              <ArchiveRestore className="h-4 w-4 mr-1" /> {showArchived ? "Hide archived" : "Show archived"}
+            </Button>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4 mr-1" /> New Budget
+            </Button>
+          </div>
         }
       />
 
       {/* Summary strip */}
-      {budgets.length > 0 && (
+      {activeBudgets.length > 0 && (
         <div className="grid grid-cols-3 gap-4">
           {[
             { label: "Total budget", value: fmt(totalLimit), sub: "across all categories", iconColor: "#C9A86A", iconBg: "rgba(201,168,106,0.10)" },
@@ -104,12 +118,19 @@ export default function BudgetsPage() {
           {budgets.map((b) => (
             <div
               key={b.id}
-              className="rounded-2xl bg-white p-5 flex flex-col gap-3"
+              className={`rounded-2xl bg-white p-5 flex flex-col gap-3${b.isArchived ? " opacity-60" : ""}`}
               style={{ boxShadow: "0 0 0 1px rgba(15,17,23,0.04), 0 1px 2px rgba(15,17,23,0.04), 0 8px 24px -8px rgba(15,17,23,0.08)" }}
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <p className="font-medium text-foreground">{b.name}</p>
+                  <div className="flex items-center gap-2">
+                    <p className="font-medium text-foreground">{b.name}</p>
+                    {b.isArchived && (
+                      <span className="inline-flex items-center rounded-full bg-zinc-100 text-zinc-500 ring-1 ring-zinc-200 text-[10px] font-medium px-2 py-0.5">
+                        Archived
+                      </span>
+                    )}
+                  </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
                     {b.category} · {b.period.charAt(0) + b.period.slice(1).toLowerCase()}
                     {/* Monthly budgets follow the pay month — they reset when it's closed. */}
@@ -117,9 +138,15 @@ export default function BudgetsPage() {
                   </p>
                 </div>
                 <div className="flex gap-1 shrink-0">
-                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => archive.mutate({ id: b.id })} title="Archive">
-                    <Archive className="h-3.5 w-3.5" />
-                  </Button>
+                  {b.isArchived ? (
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => unarchive.mutate({ id: b.id })} title="Unarchive">
+                      <ArchiveRestore className="h-3.5 w-3.5" />
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => archive.mutate({ id: b.id })} title="Archive">
+                      <Archive className="h-3.5 w-3.5" />
+                    </Button>
+                  )}
                   <Button variant="ghost" size="icon" className="h-7 w-7" style={{ color: "#C05151" }} onClick={() => del.mutate({ id: b.id })} title="Delete">
                     <Trash2 className="h-3.5 w-3.5" />
                   </Button>

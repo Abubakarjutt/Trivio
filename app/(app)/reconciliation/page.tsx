@@ -143,7 +143,9 @@ export default function ReconciliationPage() {
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {bankAccounts?.map((account) => {
-            const unmatchedCount = account._count.statementLines;
+            const { unmatched, total } = account.statementLineCounts;
+            // Badge logic below: "Reconciled" only when a statement was imported
+            // and every line is accounted for (no UNMATCHED remaining).
             return (
               <Link
                 key={account.id}
@@ -179,10 +181,14 @@ export default function ReconciliationPage() {
                         </p>
                       </div>
 
-                      {unmatchedCount > 0 ? (
+                      {unmatched > 0 ? (
                         <span className="inline-flex items-center gap-1.5 bg-amber-50 text-amber-700 ring-1 ring-amber-100 text-xs font-medium px-2.5 py-1 rounded-full">
                           <AlertCircle className="h-3 w-3" />
-                          {unmatchedCount} unmatched
+                          {unmatched} unmatched
+                        </span>
+                      ) : total === 0 ? (
+                        <span className="inline-flex items-center bg-zinc-100 text-zinc-500 ring-1 ring-zinc-200 text-xs font-medium px-2.5 py-1 rounded-full">
+                          No statements
                         </span>
                       ) : (
                         <span className="inline-flex items-center bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100 text-xs font-medium px-2.5 py-1 rounded-full">

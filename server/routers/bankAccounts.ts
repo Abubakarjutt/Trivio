@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { createTRPCRouter, orgProcedure } from "@/server/trpc";
 import { createJournalEntry, voidJournalEntry } from "@/server/services/accounting.service";
 import { autoMatchBankAccount } from "@/server/services/reconciliation.service";
+import { detectDuplicates } from "@/server/services/statement-parser.service";
 
 const PAGE_SIZE = 50;
 
@@ -34,16 +35,64 @@ export const bankAccountsRouter = createTRPCRouter({
     const accounts = await ctx.db.bankAccount.findMany({
       where: { organisationId: ctx.organisationId },
       include: {
-        chartAccount: { select: { id: true, code: true, name: true } },
-        _count: {
-          select: {
-            statementLines: { where: { status: "UNMATCHED" } },
-          },
-        },
+        chartAccount: { select: { id: true, code: true, name: true, normalBalance: true } },
       },
       orderBy: { createdAt: "asc" },
     });
-    return accounts;
+    if (accounts.length === 0) return [];
+
+    // `currentBalance` is a stored column that nothing maintains, so we don't
+    // trust it — the live book balance is computed from journal lines, and the
+    // total statement-line count lets the UI call an account "Reconciled" only
+    // when at least one line has actually been imported.
+    const accountIds = accounts.map((a) => a.id);
+    const chartIds = accounts.map((a) => a.accountId);
+
+    const [bookAgg, lineAgg] = await Promise.all([
+      ctx.db.journalLine.groupBy({
+        by: ["accountId"],
+        where: {
+          accountId: { in: chartIds },
+          journalEntry: { organisationId: ctx.organisationId, isVoid: false },
+        },
+        _sum: { debit: true, credit: true },
+      }),
+      ctx.db.bankStatementLine.groupBy({
+        by: ["bankAccountId", "status"],
+        where: { bankAccountId: { in: accountIds } },
+        _count: { id: true },
+      }),
+    ]);
+
+    const bookByChart = new Map<string, { debit: number; credit: number }>();
+    for (const g of bookAgg)
+      bookByChart.set(g.accountId, {
+        debit: Number(g._sum.debit ?? 0),
+        credit: Number(g._sum.credit ?? 0),
+      });
+
+    const linesByBank = new Map<string, { total: number; unmatched: number }>();
+    for (const g of lineAgg) {
+      const cur = linesByBank.get(g.bankAccountId) ?? { total: 0, unmatched: 0 };
+      cur.total += g._count.id;
+      if (g.status === "UNMATCHED") cur.unmatched += g._count.id;
+      linesByBank.set(g.bankAccountId, cur);
+    }
+
+    return accounts.map((a) => {
+      const b = bookByChart.get(a.accountId) ?? { debit: 0, credit: 0 };
+      const balance =
+        a.chartAccount.normalBalance === "DEBIT"
+          ? b.debit - b.credit
+          : b.credit - b.debit;
+      const lines = linesByBank.get(a.id) ?? { total: 0, unmatched: 0 };
+      return {
+        ...a,
+        // Recomputed live; the stored column is never updated.
+        currentBalance: new Prisma.Decimal(balance),
+        statementLineCounts: { total: lines.total, unmatched: lines.unmatched },
+      };
+    });
   }),
 
   // ── Create a bank account ────────────────────────────────────────────────
@@ -130,16 +179,48 @@ export const bankAccountsRouter = createTRPCRouter({
       });
       if (!bankAccount) throw new TRPCError({ code: "NOT_FOUND" });
 
-      const data = input.lines.map((line) => ({
-        bankAccountId: input.bankAccountId,
-        date: line.date,
-        description: line.description,
-        amount: new Prisma.Decimal(line.amount),
-        status: "UNMATCHED" as const,
+      // Dedupe against this account's existing statement lines so re-importing the
+      // same statement file doesn't create duplicate rows (which would double-count
+      // spend and break the reconciliation balance). Comparison is date + amount +
+      // description similarity, mirroring the CSV/PDF import path.
+      const existingRows = await ctx.db.bankStatementLine.findMany({
+        where: { bankAccountId: input.bankAccountId },
+        select: { id: true, date: true, description: true, amount: true },
+      });
+      const existing = existingRows.map((e) => ({
+        id: e.id,
+        date: e.date,
+        description: e.description,
+        amount: Number(e.amount),
       }));
 
-      const result = await ctx.db.bankStatementLine.createMany({ data });
-      return { count: result.count };
+      const incoming = input.lines.map((line) => ({
+        date: line.date.toISOString().slice(0, 10),
+        description: line.description,
+        amount: Number(line.amount),
+        // `type` isn't used by detectDuplicates; derive from sign as a placeholder.
+        type: (Number(line.amount) < 0 ? "DEBIT" : "CREDIT") as "DEBIT" | "CREDIT",
+      }));
+
+      const { safe, duplicates } = detectDuplicates(incoming, existing);
+
+      const data = safe.map((t) => {
+        const orig = input.lines[incoming.indexOf(t)];
+        return {
+          bankAccountId: input.bankAccountId,
+          date: orig.date,
+          description: orig.description,
+          amount: new Prisma.Decimal(orig.amount),
+          status: "UNMATCHED" as const,
+        };
+      });
+
+      const result =
+        data.length > 0
+          ? await ctx.db.bankStatementLine.createMany({ data })
+          : { count: 0 };
+
+      return { count: result.count, skippedDuplicates: duplicates.length };
     }),
 
   // ── Paginated statement lines, optional status filter ────────────────────
@@ -432,10 +513,19 @@ export const bankAccountsRouter = createTRPCRouter({
         };
       }
 
+      // The bank/statement side is every non-excluded line (UNMATCHED + MATCHED
+      // + CREATED). EXCLUDED are deliberate exclusions and count on neither side.
+      const bankBalance =
+        summary.UNMATCHED.sum + summary.MATCHED.sum + summary.CREATED.sum;
+
+      // Difference the UI can act on: 0 means the book and the statement agree.
+      const difference = bookBalance - bankBalance;
+
       return {
         summary,
-        bankBalance: Number(bankAccount.currentBalance),
+        bankBalance,
         bookBalance,
+        difference,
       };
     }),
 

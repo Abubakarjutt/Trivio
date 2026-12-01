@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Loader2, Plus, Trash2, Eye, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Loader2, Plus, Trash2, Eye, EyeOff, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/utils";
 
@@ -21,8 +21,9 @@ export default function WatchlistsPage() {
   const fmt = (n: number) => formatCurrency(n, currency);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", category: "", threshold: "", period: "MONTHLY" });
+  const [showPaused, setShowPaused] = useState(false);
 
-  const { data: watchlists = [], isLoading } = trpc.watchlists.list.useQuery();
+  const { data: watchlists = [], isLoading } = trpc.watchlists.list.useQuery({ includeInactive: showPaused });
 
   const create = trpc.watchlists.create.useMutation({
     onSuccess: () => {
@@ -52,9 +53,15 @@ export default function WatchlistsPage() {
         title="Watchlists"
         description="Set spending thresholds on categories and get alerted when exceeded."
         action={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <Plus className="h-4 w-4 mr-1" /> Add Watch
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setShowPaused((v) => !v)}>
+              {showPaused ? <EyeOff className="h-4 w-4 mr-1" /> : <Eye className="h-4 w-4 mr-1" />}
+              {showPaused ? "Hide paused" : "Show paused"}
+            </Button>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <Plus className="h-4 w-4 mr-1" /> Add Watch
+            </Button>
+          </div>
         }
       />
 
@@ -80,7 +87,7 @@ export default function WatchlistsPage() {
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {watchlists.map((w) => (
-            <div key={w.id} className={`rounded-xl border bg-card p-5 flex flex-col gap-3 ${w.isBreached ? "border-red-200" : ""}`}>
+            <div key={w.id} className={`rounded-xl border bg-card p-5 flex flex-col gap-3 ${w.isBreached ? "border-red-200" : ""} ${!w.isActive ? "opacity-60" : ""}`}>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <div className="flex items-center gap-2">
@@ -88,6 +95,9 @@ export default function WatchlistsPage() {
                     {w.isBreached
                       ? <AlertTriangle className="h-3.5 w-3.5 text-red-500 shrink-0" />
                       : <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />}
+                    {!w.isActive && (
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground bg-muted px-1.5 py-0.5 rounded">Paused</span>
+                    )}
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">{w.category} · {w.period.charAt(0) + w.period.slice(1).toLowerCase()}</p>
                 </div>

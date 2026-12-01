@@ -5,9 +5,16 @@ import { Prisma } from "@prisma/client";
 import { periodFrom, getSpentForCategory, calcWatchlistStatus } from "@/server/services/easyfinance.service";
 
 export const watchlistsRouter = createTRPCRouter({
-  list: orgProcedure.query(async ({ ctx }) => {
+  list: orgProcedure
+    .input(z.object({ includeInactive: z.boolean().default(false) }))
+    .query(async ({ ctx, input }) => {
+    // Paused watches are hidden by default; pass includeInactive to resume them
+    // from the list (otherwise a paused watch has no visible "Resume" button).
     const watchlists = await ctx.db.watchlist.findMany({
-      where: { organisationId: ctx.organisationId, isActive: true },
+      where: {
+        organisationId: ctx.organisationId,
+        ...(input.includeInactive ? {} : { isActive: true }),
+      },
       orderBy: { createdAt: "desc" },
     });
 

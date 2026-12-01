@@ -7,6 +7,7 @@ import {
   calcDueStatus,
   calcRecurringSummary,
 } from "@/server/services/easyfinance.service";
+import { createManualPfTransaction } from "@/server/services/pf-transaction.service";
 
 export const recurringItemsRouter = createTRPCRouter({
   list: orgProcedure
@@ -82,9 +83,16 @@ export const recurringItemsRouter = createTRPCRouter({
       });
     }),
 
-  // Mark as paid: record lastPaidAt + advance nextDueDate
+  // Mark as paid: record lastPaidAt + advance nextDueDate.
+  //
+  // Optional recordTransaction logs a StatementTransaction so a paid recurring
+  // item (rent, subscription, salary) also flows into budgets / insights /
+  // dashboard / tax. Opt-in (default off) because the same payment may already
+  // arrive from a bank-statement import, so recording automatically would
+  // double-count it. Dated at the due date just settled and typed by the item's
+  // direction (EXPENSE -> DEBIT = money out, INCOME -> CREDIT = money in).
   markPaid: orgProcedure
-    .input(z.object({ id: z.string() }))
+    .input(z.object({ id: z.string(), recordTransaction: z.boolean().optional() }))
     .mutation(async ({ ctx, input }) => {
       const item = await ctx.db.recurringItem.findFirst({
         where: { id: input.id, organisationId: ctx.organisationId },
@@ -92,14 +100,54 @@ export const recurringItemsRouter = createTRPCRouter({
       if (!item) throw new TRPCError({ code: "NOT_FOUND" });
 
       const nextDue = nextDueDateAfter(item.nextDueDate, item.frequency);
-
-      return ctx.db.recurringItem.update({
+      const updated = await ctx.db.recurringItem.update({
         where: { id: input.id },
         data: {
           lastPaidAt: new Date(),
           nextDueDate: nextDue,
         },
       });
+
+      let recorded = false;
+      let skippedDuplicate = false;
+      let transactionId: string | undefined;
+
+      if (input.recordTransaction) {
+        // Dedup: if a transaction already exists for this item on its due date
+        // (e.g. the same payment also arrived via a bank-statement import), don't
+        // record a second one — that would double-count it in budgets/insights.
+        const due = item.nextDueDate;
+        const dayStart = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate(), 0, 0, 0, 0));
+        const dayEnd = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate(), 23, 59, 59, 999));
+        const alreadyRecorded = await ctx.db.statementTransaction.findFirst({
+          where: {
+            organisationId: ctx.organisationId,
+            date: { gte: dayStart, lte: dayEnd },
+            amount: item.amount,
+            OR: [
+              { merchantName: { equals: item.name, mode: "insensitive" } },
+              { description: { contains: item.name, mode: "insensitive" } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (alreadyRecorded) {
+          skippedDuplicate = true;
+        } else {
+          const created = await createManualPfTransaction(ctx.db, ctx.organisationId, {
+            date: item.nextDueDate,
+            description: item.description?.trim() || item.name,
+            merchantName: item.name,
+            amount: Number(item.amount),
+            type: item.type === "EXPENSE" ? "DEBIT" : "CREDIT",
+            category: item.category?.trim() || "Other",
+          });
+          recorded = true;
+          transactionId = created.id;
+        }
+      }
+
+      return { ...updated, recorded, skippedDuplicate, transactionId };
     }),
 
   delete: orgProcedure

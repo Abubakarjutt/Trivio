@@ -36,7 +36,15 @@ export default function GoalsPage() {
   });
 
   const contribute = trpc.goals.contribute.useMutation({
-    onSuccess: () => { utils.goals.list.invalidate(); setContributeOpen(null); setContributeAmount(""); toast.success("Contribution added"); },
+    onSuccess: () => {
+      utils.goals.list.invalidate();
+      // The contribution is now also a real PF transaction.
+      utils.statementTransactions.list.invalidate();
+      utils.statementTransactions.summary.invalidate();
+      setContributeOpen(null);
+      setContributeAmount("");
+      toast.success("Contribution added to your transactions");
+    },
     onError: (e) => toast.error(e.message),
   });
 
