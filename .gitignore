@@ -71,3 +71,7 @@ storage/
 # ignore all local Claude Code tooling/config (settings, launch, worktrees).
 # A stray .claude/worktrees/* gitlink with no .gitmodules broke `npm version`/git in CI.
 .claude/
+.rewire/ │
+graft/ │
+.rewire/
+graft/
